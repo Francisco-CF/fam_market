@@ -1,0 +1,8 @@
+customtkinter
+mysql-connector-python
+opencv-python
+pyzbar
+pillow
+qrcode[pil]
+flask
+cryptography

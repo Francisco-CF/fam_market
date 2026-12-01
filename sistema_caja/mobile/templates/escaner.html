@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>F.A.M Market · Caja</title>
+<link rel="icon" href="{{ url_for('static', filename='logo.png') }}">
+<script src="{{ url_for('static', filename='html5-qrcode.min.js') }}"></script>
+<style>
+  :root { --negro:#0A0A0A; --panel:#141414; --card:#1C1C1C; --borde:#2E2E2E; --amarillo:#FFD60A;
+          --verde:#2FB344; --naranja:#FB923C; --rojo:#EF4444; --texto:#FFFFFF; --muted:#A1A1AA; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family:-apple-system,'Segoe UI',Roboto,sans-serif; background:var(--negro); color:var(--texto); }
+  header { background:var(--panel); position:sticky; top:0; z-index:10; border-bottom:1px solid var(--borde); }
+  header .marca { padding:10px 16px 12px; }
+  .toldo { height:10px; background:repeating-linear-gradient(90deg,#FFD60A 0 22px,#2FB344 22px 44px); }
+  .marca { display:flex; align-items:center; justify-content:center; gap:12px; }
+  .marca img { width:46px; height:46px; border-radius:50%; }
+  .marca h1 { margin:0; font-size:19px; font-weight:800; font-style:italic; color:#FFD60A; letter-spacing:.3px; }
+  .marca small { display:block; color:#A1A1AA; font-style:normal; font-weight:400; font-size:12px; }
+  main { max-width:520px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--borde); border-radius:18px; padding:18px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:18px; }
+  #reader { border-radius:12px; overflow:hidden; }
+  #msg { display:none; padding:12px 14px; border-radius:12px; margin-top:12px; font-weight:bold; font-size:15px; }
+  #msg.success { background:rgba(47,179,68,.15); color:var(--verde); border:1px solid var(--verde); }
+  #msg.warning { background:rgba(251,146,60,.15); color:var(--naranja); border:1px solid var(--naranja); }
+  #msg.danger, #msg.error { background:rgba(239,68,68,.15); color:var(--rojo); border:1px solid var(--rojo); }
+  .row { display:flex; gap:8px; margin-top:12px; }
+  input { flex:1; padding:13px; border-radius:12px; border:1px solid var(--borde); background:var(--panel);
+          color:var(--texto); font-size:16px; outline:none; min-width:0; }
+  input:focus-visible, button:focus-visible { outline:2px solid var(--amarillo); outline-offset:2px; }
+  button { padding:13px 16px; border:none; border-radius:12px; background:var(--amarillo); color:#0A0A0A;
+           font-weight:800; font-size:15px; cursor:pointer; }
+  .item { display:flex; align-items:center; justify-content:space-between; gap:10px;
+          padding:11px 0; border-bottom:1px solid var(--borde); }
+  .item:last-child { border-bottom:none; }
+  .item .n { flex:1; font-size:15px; }
+  .item .p { color:var(--muted); font-size:14px; white-space:nowrap; }
+  .item button { background:#2A2A2A; color:var(--texto); padding:6px 11px; font-size:14px; }
+  .total { display:flex; justify-content:space-between; align-items:center; margin-top:12px;
+           padding-top:12px; border-top:2px solid var(--amarillo); font-size:22px; font-weight:bold; }
+  .total span:last-child { color:var(--verde); }
+  .vacio { color:var(--muted); text-align:center; padding:14px 0; }
+  #ok { display:none; background:rgba(47,179,68,.15); border:1px solid var(--verde); color:var(--verde);
+        padding:16px; border-radius:14px; text-align:center; font-weight:bold; font-size:17px; margin-bottom:14px; }
+</style>
+</head>
+<body>
+<header><div class="toldo"></div><div class="marca"><img src="{{ url_for('static', filename='logo.png') }}" alt="F.A.M Market"><h1>F.A.M Market<small>Caja · escanea los productos del cliente</small></h1></div></header>
+<main>
+  <div id="ok"></div>
+
+  <div class="card">
+    <h2>📷 Escáner</h2>
+    <div id="reader"></div>
+    <div id="msg"></div>
+    <div class="row">
+      <input id="manual" placeholder="o escribe el código">
+      <button onclick="agregarManual()">Agregar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🧾 Compra actual</h2>
+    <div id="lista"></div>
+    <div class="total"><span>Total</span><span id="total">S/ 0.00</span></div>
+    <p style="color:#A1A1AA;font-size:13px;margin:12px 0 0">El cobro se confirma en la computadora de la caja.</p>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let ultimoCodigo = "", ultimoTiempo = 0, versionVista = -1, scanner = null;
+
+function mostrar(texto, estado) {
+  const m = $('msg'); m.className = estado; m.textContent = texto; m.style.display = 'block';
+  clearTimeout(mostrar.t); mostrar.t = setTimeout(() => m.style.display = 'none', 3500);
+  if (navigator.vibrate) navigator.vibrate(estado === 'success' ? 80 : [120, 60, 120]);
+}
+
+async function api(url, body) {
+  const r = await fetch(url, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
+  return r.json();
+}
+
+function pintar(c) {
+  if (!c) return;
+  if (c.version === versionVista) return;
+  versionVista = c.version;
+  const lista = $('lista'); lista.innerHTML = '';
+  if (!c.items.length) {
+    const v = document.createElement('div'); v.className = 'vacio'; v.textContent = 'Aún no hay productos.'; lista.appendChild(v);
+  }
+  c.items.forEach(i => {
+    const row = document.createElement('div'); row.className = 'item';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = i.nombre;
+    const p = document.createElement('span'); p.className = 'p'; p.textContent = 'S/ ' + i.precio.toFixed(2);
+    const b = document.createElement('button'); b.textContent = '✖'; b.onclick = () => quitar(i.codigo);
+    row.append(n, p, b); lista.appendChild(row);
+  });
+  $('total').textContent = 'S/ ' + c.total.toFixed(2);
+  const ok = $('ok');
+  if (c.ultima_venta && !c.items.length) {
+    ok.textContent = '✅ Venta #' + c.ultima_venta.id + ' completada · S/ ' + c.ultima_venta.total.toFixed(2);
+    ok.style.display = 'block';
+  } else { ok.style.display = 'none'; }
+}
+
+async function agregar(codigo) {
+  try {
+    const d = await api('/api/agregar', { codigo });
+    mostrar(d.message, d.status); pintar(d.carrito);
+  } catch (e) { mostrar('Error de conexión con la caja.', 'danger'); }
+}
+
+async function quitar(codigo) {
+  try { const d = await api('/api/quitar', { codigo }); pintar(d.carrito); } catch (e) {}
+}
+
+function agregarManual() {
+  const v = $('manual').value.trim(); if (!v) return;
+  agregar(v); $('manual').value = '';
+}
+
+function onScan(texto) {
+  const t = Date.now();
+  if (texto === ultimoCodigo && t - ultimoTiempo < 3000) return;   // evita repetir
+  ultimoCodigo = texto; ultimoTiempo = t;
+  agregar(texto);
+}
+
+async function iniciarCamara() {
+  try {
+    scanner = new Html5Qrcode('reader');
+    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, onScan, () => {});
+  } catch (e) {
+    mostrar('No se pudo abrir la cámara (¿permiso o conexión no segura?). Usa el código manual.', 'warning');
+  }
+}
+
+iniciarCamara();
+api('/api/carrito').then(pintar);
+setInterval(async () => { try { pintar(await api('/api/carrito')); } catch (e) {} }, 1500);
+</script>
+</body>
+</html>
